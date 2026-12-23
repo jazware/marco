@@ -40,6 +40,8 @@ pub struct Options {
     /// Where a source with no cursor of its own starts (time_us or seq),
     /// rather than the live tail: a bulk-built snapshot's time.
     pub start: Option<u64>,
+    /// A time_us a Jetstream source starts no later than, to replay a hole its cursor is past.
+    pub rewind_us: Option<u64>,
 }
 
 impl Default for Options {
@@ -56,6 +58,7 @@ impl Default for Options {
             user_agent: concat!("marco/", env!("CARGO_PKG_VERSION")).into(),
             lag_tap: None,
             start: None,
+            rewind_us: None,
         }
     }
 }
@@ -194,6 +197,15 @@ async fn read<S: Sink>(
             return;
         }
         cursor = start.parse().ok();
+    }
+    // Only v1's cursors are all times: a seq can't be compared with one.
+    if let Some(rewind_us) = opts.rewind_us {
+        if src.proto == Proto::Jetstream {
+            cursor = cursor.map(|c| c.min(rewind_us));
+            tracing::info!(source = name, rewind_us, cursor, "Jetstream rewind set");
+        } else {
+            tracing::warn!(source = name, rewind_us, "rewind ignored: not a Jetstream source");
+        }
     }
     // A v2 time cursor is a place to seek to and not a position: the cursor
     // reported is the newest seq applied.

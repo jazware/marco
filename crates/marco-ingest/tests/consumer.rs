@@ -217,3 +217,33 @@ async fn first_event_from_a_cursor_shows_how_far_back_an_instance_goes() {
     let first = marco_ingest::jetstream::first_event_us(&url, &rels, t0 + 7201 * s).await.unwrap();
     assert_eq!(first as u64, t0 + 7201 * s);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rewind_only_lowers_the_cursor() {
+    let s = 1_000_000u64;
+    let t0 = now_us();
+    let at = |x: u64| t0 + x;
+    // the saved cursor is at 12 s; a dial asks for it less the 1 s overlap
+    for (rewind, asked) in [(Some(at(5 * s)), at(4 * s)), (Some(at(20 * s)), at(11 * s)), (None, at(11 * s))] {
+        let (url, seen) = jetstream(Vec::new()).await;
+        let src = Source::new(Proto::Jetstream, &url).unwrap();
+        let sink = Arc::new(Mem::default());
+        sink.cursors.lock().unwrap().insert(src.name.clone(), at(12 * s).to_string());
+        let (stop, rx) = tokio::sync::watch::channel(false);
+        let opts = marco_ingest::Options { rewind_us: rewind, ..Default::default() };
+        let (_, h) = marco_ingest::run(src, Relations::bsky_default(), sink, opts, rx);
+        for _ in 0..500 {
+            if !seen.lock().unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            seen.lock().unwrap()[0].ends_with(&format!("cursor={asked}")),
+            "{rewind:?}: {:?}",
+            seen.lock().unwrap()
+        );
+        stop.send(true).unwrap();
+        h.await.unwrap();
+    }
+}

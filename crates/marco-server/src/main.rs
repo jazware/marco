@@ -189,6 +189,9 @@ struct Serve {
     /// Follow a Jetstream instance (wss://host or wss://host/subscribe) for the relations' collections.
     #[arg(long, env = "MARCO_JETSTREAM", conflicts_with_all = ["jetstream_v2", "firehose"])]
     jetstream: Option<String>,
+    /// Start --jetstream no later than this time_us, at every start while set (empty: off).
+    #[arg(long, env = "MARCO_JETSTREAM_REWIND_US")]
+    jetstream_rewind_us: Option<String>,
     /// Follow a Jetstream v2 instance's network.bsky.jetstream.subscribeEvents (wss://host) by seq.
     #[arg(long, env = "MARCO_JETSTREAM_V2", conflicts_with = "firehose")]
     jetstream_v2: Option<String>,
@@ -257,6 +260,7 @@ fn flags(m: &ArgMatches, s: &Serve) -> Vec<FlagInfo> {
         ("api_threads", s.api_threads.to_string()),
         ("h2c", s.h2c.to_string()),
         ("jetstream", s.jetstream.clone().unwrap_or_else(|| "—".into())),
+        ("jetstream_rewind_us", s.jetstream_rewind_us.clone().filter(|v| !v.is_empty()).unwrap_or_else(|| "—".into())),
         ("jetstream_v2", s.jetstream_v2.clone().unwrap_or_else(|| "—".into())),
         ("firehose", s.firehose.clone().unwrap_or_else(|| "—".into())),
         ("source_retention_hours", s.source_retention_hours.to_string()),
@@ -382,6 +386,13 @@ fn main() -> Result<()> {
             if source.is_some() && s.read_only {
                 bail!("--read-only can't follow a source");
             }
+            let rewind_us = s
+                .jetstream_rewind_us
+                .as_deref()
+                .filter(|v| !v.is_empty())
+                .map(str::parse::<u64>)
+                .transpose()
+                .context("--jetstream-rewind-us")?;
             let storage = marco_core::store::Storage {
                 memory: marco_core::store::parse_bytes(&s.memory).context("--memory")?,
                 max_frames: s.max_frames,
@@ -462,7 +473,7 @@ fn main() -> Result<()> {
                         let retention = std::time::Duration::from_secs_f64(s.source_retention_hours.max(0.0) * 3600.0);
                         let start = marco_server::ingest::start_point(&app, &src, retention, s.allow_gap).await?;
                         eprintln!("following {} ({})", src.name, src.url);
-                        Some(marco_server::ingest::start(&app, src, start, stopped))
+                        Some(marco_server::ingest::start(&app, src, start, rewind_us, stopped))
                     }
                     None => None,
                 };

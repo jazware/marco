@@ -123,12 +123,13 @@ pub fn start(
     app: &Arc<App>,
     src: Source,
     start: Option<u64>,
+    rewind_us: Option<u64>,
     stop: watch::Receiver<bool>,
 ) -> tokio::task::JoinHandle<()> {
     app.expect_source(&src.name);
     let rels = app.graph().relations().clone();
     let name = src.name.clone();
-    let opts = marco_ingest::Options { start, ..Default::default() };
+    let opts = marco_ingest::Options { start, rewind_us, ..Default::default() };
     let (st, h) = marco_ingest::run(src, rels, app.clone(), opts, stop);
     let a = app.clone();
     tokio::spawn(async move {
